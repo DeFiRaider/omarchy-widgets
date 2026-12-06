@@ -1,0 +1,104 @@
+widget "goal" {
+  meta {
+    owl: 13
+    description: "The loop's goal in dollars and how far the valuation has got toward it, as a percent over a thin bar."
+    version: "1.0"
+    license: "MIT"
+    category: "finance"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/hush.json"
+
+  source now = clock every 30s
+  source h = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = h.ok ? h.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!h.ok || data == null || data.stale == true || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let goal = data == null ? null : num(data.goal_usd, null)
+  let pct = data == null ? null : num(data.pct_to_goal, null)
+  let left = goal == null || data == null || data.valuation_usd == null ? null : max(0, goal - num(data.valuation_usd, 0))
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  on h {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "goal"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else {
+      Text { text: pct == null ? "—" : "${fixed(pct, 2)}%"; style: title; bold: true; color: pct == null ? dim : foreground }
+      if pct != null {
+        Row {
+          height: 4
+          gap: 0
+          fill: width
+          Box { height: 4; weight: clamp(pct, 2, 100); background: upTint; radius: 2 * corners }
+          Box { height: 4; weight: max(2, 100 - clamp(pct, 2, 100)); background: alpha(foreground, 0.26); radius: 2 * corners }
+        }
+      }
+      Text { text: goal == null ? "goal —" : narrow ? "to goal" : "of $${fixed(goal, 0)}"; style: small; color: dim }
+      if !narrow && left != null {
+        Text { text: "$${fixed(left, 0)} to go"; style: small; color: dim }
+      }
+    }
+  }
+
+  screen {
+    title: "goal"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "hush.json from srv2084969.hstgr.cloud, every minute. The bar is the percent of the goal reached."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "goal"; style: small; color: dim; weight: 1 }  Text { text: goal == null ? "—" : "$${fixed(goal, 0)}"; style: small; bold: true } }
+      Row { Text { text: "reached"; style: small; color: dim; weight: 1 }  Text { text: pct == null ? "—" : "${fixed(pct, 2)}%"; style: small } }
+      Row { Text { text: "left"; style: small; color: dim; weight: 1 }  Text { text: left == null ? "—" : "$${fixed(left, 0)}"; style: small } }
+      Spacer { weight: 1 }
+      Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
