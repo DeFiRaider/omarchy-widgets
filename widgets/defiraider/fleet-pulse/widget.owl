@@ -1,0 +1,160 @@
+widget "fleet-pulse" {
+  meta {
+    owl: 13
+    description: "Per-host HTTP code and latency for the fleet, red on a bad code and an arrow when a host got slower than last check."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x3
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  // the feed token is typed on the phone and never persisted
+  state token = "" secret
+  // kept across restarts: the last good payload and when it came in
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let base = "https://srv2084969.hstgr.cloud/owl/status.json"
+
+  source now = clock every 30s
+  source st = http(base, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  // a failed fetch or an old feed never invents a number: the last good one stays, marked stale
+  let data = st.ok ? st.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!st.ok || data == null || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let fleet = data == null ? {} : data.fleet
+  let hosts = keys(fleet)
+  let prevFleet = prev(fleet)
+  let down = count(hosts, h => str(get(fleet, h, null).code ?? "") != "200")
+  let worst = len(hosts) == 0 ? null : hosts.map(h => num(get(fleet, h, null).ms, null)).filter(m => m != null).sortBy(m => -m).first()
+  let narrow = (tileWidth ?? 999) < 150
+
+  let okTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let badTint = "#f7768e"
+  let dim = alpha(foreground, 0.62)
+
+  on st {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  component Host(h) {
+    let c = str(get(fleet, h, null).code ?? "")
+    let m = num(get(fleet, h, null).ms, null)
+    let before = prevFleet == null ? null : num(get(prevFleet, h, null).ms, null)
+    Column {
+      gap: 5
+      fill: width
+      Row {
+        gap: 4
+        align: center
+        Text { text: replace(h, ".hstgr.cloud", ""); style: small; maxLines: 1; weight: 1; color: c == "200" ? foreground : badTint }
+        if m != null {
+          Text { text: before == null || m == before ? "" : m > before ? "↑" : "↓"; style: small; color: before == null || m == before ? dim : m > before ? badTint : okTint }
+          Text { text: "${m}ms"; style: small; color: c == "200" ? dim : badTint }
+        }
+        Text { text: c == "" ? "—" : c; style: small; bold: true; color: c == "200" ? okTint : badTint }
+      }
+      Row {
+        height: 4
+        fill: width
+        Box { height: 4; weight: clamp(m ?? 0, 6, 120); background: c == "200" ? okTint : badTint; radius: 2 * corners }
+        Box { height: 4; weight: max(2, 120 - clamp(m ?? 0, 6, 120)); background: alpha(foreground, 0.18); radius: 2 * corners }
+      }
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    Row {
+      gap: 4
+      align: center
+      Text { text: "fleet"; style: label; color: dim; weight: 1 }
+      if token != "" {
+        Text { text: len(hosts) == 1 ? "1 host" : "${len(hosts)} hosts"; style: small; color: dim }
+      }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if narrow {
+      Text {
+        text: worst == null ? "—" : "${worst}ms"
+        style: title
+        bold: true
+        color: down > 0 ? badTint : foreground
+      }
+      Text { text: down > 0 ? "${down} down" : "all up"; style: small; color: down > 0 ? badTint : okTint }
+    } else if len(hosts) == 0 {
+      Text { text: data == null ? "…" : "no hosts"; style: small; color: dim }
+    } else {
+      Text { text: down == 0 ? "all up" : "${down} down"; style: title; bold: true; color: down == 0 ? okTint : badTint }
+      Column {
+        gap: 4
+        weight: 1
+        justify: center
+        scroll: len(hosts) > 4
+        for h in hosts key h {
+          Host { h: h }
+        }
+      }
+      Text { text: data == null ? "no data" : "checked ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim }
+    }
+  }
+
+  screen {
+    title: "fleet-pulse"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: okTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "status.json from srv2084969.hstgr.cloud, every minute. The token stays in memory only, so it is pasted again after a restart."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row {
+        align: center
+        Text { text: "hosts"; style: label; color: dim; weight: 1 }
+        Text { text: "check now"; style: small; color: accent; onTap: refresh() }
+      }
+      Column {
+        weight: 1
+        scroll: true
+        gap: 4
+        for h in hosts key h {
+          Row {
+            gap: 6
+            padding: [0, 4]
+            align: center
+            Text { text: h; style: small; weight: 1; maxLines: 1 }
+            Text { text: num(get(fleet, h, null).ms, null) == null ? "—" : "${num(get(fleet, h, null).ms, null)}ms"; style: small; color: str(get(fleet, h, null).code ?? "") == "200" ? foreground : badTint }
+          }
+        }
+      }
+      Text { text: holdTs > 0 ? "last good fetch ${fmtTime(holdTs, "HH:mm")}" : "no good fetch yet"; style: small; color: dim }
+    }
+  }
+}
