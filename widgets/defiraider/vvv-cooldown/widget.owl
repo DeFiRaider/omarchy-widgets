@@ -1,0 +1,101 @@
+widget "vvv-cooldown" {
+  meta {
+    owl: 13
+    description: "Countdown to the VVV unlock and how much is cooling, so the wait is a number of days and hours rather than a guess."
+    version: "1.0"
+    license: "MIT"
+    category: "finance"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/hush.json"
+
+  source now = clock every 30s
+  source h = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = h.ok ? h.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!h.ok || data == null || data.stale == true || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let unlock = data == null ? null : num(data.unlock_ts, null)
+  let cooling = data == null ? null : num(data.cooldown_vvv, null)
+  let pending = unlock != null && unlock > (now ?? 0)
+  let left = pending ? unlock - (now ?? 0) : null
+  let days = left == null ? null : floor(left / 86400)
+  let hours = left == null ? null : floor((left % 86400) / 3600)
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  on h {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "vvv"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if unlock == null {
+      Text { text: "—"; style: title; color: dim }
+      Text { text: "no unlock in the feed"; style: small; color: dim }
+    } else if !pending {
+      Text { text: "nothing"; style: title; bold: true; color: dim }
+      Text { text: "cooling"; style: small; color: dim }
+    } else {
+      Text { text: narrow ? "${days}d" : "${days}d ${hours}h"; style: title; bold: true; color: warnTint }
+      Text { text: narrow ? "to unlock" : "until the unlock${cooling == null ? "" : " of ${fixed(cooling, 2)} VVV"}"; style: small; color: dim; maxLines: 2 }
+    }
+  }
+
+  screen {
+    title: "vvv-cooldown"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "hush.json from srv2084969.hstgr.cloud, every minute. A zero unlock time means nothing is cooling."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "cooling"; style: small; color: dim; weight: 1 }  Text { text: cooling == null ? "—" : "${fixed(cooling, 2)} VVV"; style: small; bold: true } }
+      Row { Text { text: "unlock"; style: small; color: dim; weight: 1 }  Text { text: pending ? fmtTime(unlock, "d MMM HH:mm") : "—"; style: small } }
+      Row { Text { text: "left"; style: small; color: dim; weight: 1 }  Text { text: left == null ? "—" : "${days}d ${hours}h"; style: small } }
+      Spacer { weight: 1 }
+      Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
