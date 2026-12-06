@@ -1,0 +1,161 @@
+widget "yield" {
+  meta {
+    owl: 13
+    description: "The speed the alchemix loan is being cleared at, in dollars a day on your debt, read from the protocol's own redemptions, and how long the collateral takes to free up."
+    version: "1.0"
+    license: "MIT"
+    category: "finance"
+  }
+  size: 3x3
+  minSize: 2x2
+  padding: 10
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+  // the last good indexer answer, and when it came
+  state pace = null persist
+  state paceTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/hush.json"
+  let idxUrl = "https://ponder.alchemix.fi/graphql"
+  // the alETH alchemist on arbitrum, the market these positions sit in
+  let chain = "arbitrumOne"
+  let alc = "0x930750a3510e703535e943e826aba3c364ffc1de"
+  let win = 30
+
+  source now = clock every 30s
+  source h = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = h.ok ? h.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!h.ok || data == null || data.stale == true || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let debt = data == null ? null : num(data.debt_aleth, null)
+  let col = data == null ? null : num(data.collateral_eth, null)
+  let px = data == null ? null : num(data.eth_price, null)
+  let apyField = data == null ? null : num(data.apy_pct, null)
+
+  // redemptions are what burns the debt, they land in batches and go quiet for weeks, so the pace is
+  // the market's own burn volume over 30 days, annualised, then weighted by this position's share of its debt
+  let fromTs = (now ?? 0) - win * 86400
+  let q = "{ reds: alchemistBurns(where:{chain:\"" + chain + "\", alchemist:\"" + alc + "\", timestamp_gte:\"" + str(fromTs) + "\"}, limit:1000){ items { amount } } last: alchemistBurns(where:{chain:\"" + chain + "\", alchemist:\"" + alc + "\"}, orderBy:\"timestamp\", orderDirection:\"desc\", limit:1){ items { timestamp } } stat: alchemistStats(where:{chain:\"" + chain + "\", alchemist:\"" + alc + "\"}, orderBy:\"timestamp\", orderDirection:\"desc\", limit:1){ items { totalDebt } } }"
+
+  state idx = null
+  on now first {
+    if token != "" {
+      idx = post(idxUrl, {query: q})
+    }
+  }
+  every 1m {
+    if token != "" {
+      idx = post(idxUrl, {query: q})
+    }
+  }
+
+  let got = idx == null || !idx.ok ? pace : idx.out
+  let gotTs = idx != null && idx.ok ? now ?? 0 : paceTs
+  let reds = got == null ? [] : (got.data.reds.items ?? [])
+  let cleared = sum(reds.map(x => num(x.amount, 0))) / 1000000000000000000
+  let totalDebt = got == null ? null : num((got.data.stat.items ?? [])[0].totalDebt, null) / 1000000000000000000
+  let lastTs = got == null ? null : num((got.data.last.items ?? [])[0].timestamp, null)
+  let quiet = lastTs == null ? null : max(0, (now ?? 0) - lastTs)
+
+  let share = debt == null || totalDebt == null || totalDebt <= 0 ? null : debt / totalDebt
+  let perDay = share == null ? null : cleared / win * share
+  let dayUsd = perDay == null || px == null ? null : perDay * px
+  let apy = apyField != null && apyField > 0 ? apyField : perDay == null || col == null || col <= 0 ? null : perDay * 365 / col * 100
+  let clears = perDay == null || debt == null || perDay <= 0 ? null : debt / perDay
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let badTint = "#f7768e"
+  let dim = alpha(foreground, 0.62)
+  let lumpy = quiet != null && quiet > 3 * 86400
+
+  on h {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  on idx {
+    if value.ok && value.out != null {
+      pace = value.out
+      paceTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 5
+    fill: true
+    Row {
+      gap: 4
+      align: center
+      Text { text: "repay"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: badTint }
+      }
+      if lumpy {
+        Text { text: "quiet ${fmtDuration(quiet)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: badTint }
+    } else if debt == null {
+      Text { text: "no debt in the feed"; style: small; color: dim }
+    } else if dayUsd == null {
+      Text { text: "${fixed(debt, 4)}"; style: title; bold: true }
+      Text { text: "aETH owed"; style: small; color: dim }
+    } else {
+      Text { text: "$${fixed(dayUsd, 2)}"; style: title; bold: true; color: dayUsd > 0 ? upTint : dim }
+      Text { text: narrow ? "a day" : "cleared a day, at the ${win}d pace"; style: small; color: dim; maxLines: 2 }
+      if !narrow && apy != null {
+        Text { text: "${fixed(apy, 1)}% a year cleared"; style: small; color: dim; maxLines: 1 }
+      }
+      if !narrow {
+        Text { text: "${fixed(debt, 4)} aETH left"; style: small; color: dim; maxLines: 1 }
+        if clears != null {
+          Text { text: "clear in ${clears >= 365 ? "${fixed(clears / 365, 1)}y" : "${round(clears)}d"}"; style: small; color: dim }
+        }
+      }
+    }
+  }
+
+  screen {
+    title: "yield"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "Alchemix clears the loan from your own collateral through Transmuter redemptions, and each aETH cleared frees the same collateral to borrow against again — so the payoff rate is the earning rate. Redemptions arrive in batches and can go quiet for weeks, so the pace here is what the market actually redeemed over 30 days, annualised and weighted by this position's share of the market debt. The feed's own apy_pct is used instead when it is above zero."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "debt"; style: small; color: dim; weight: 1 }  Text { text: debt == null ? "—" : "${fixed(debt, 4)} aETH"; style: small; bold: true } }
+      Row { Text { text: "collateral"; style: small; color: dim; weight: 1 }  Text { text: col == null ? "—" : "${fixed(col, 3)} ETH"; style: small } }
+      Row { Text { text: "ltv"; style: small; color: dim; weight: 1 }  Text { text: data == null || data.ltv_pct == null ? "—" : "${fixed(num(data.ltv_pct, 0), 2)}%"; style: small } }
+      Spacer { height: 4 }
+      Row { Text { text: "cleared ${win}d"; style: small; color: dim; weight: 1 }  Text { text: totalDebt == null ? "—" : "${fixed(cleared, 3)} aETH, market"; style: small } }
+      Row { Text { text: "your share"; style: small; color: dim; weight: 1 }  Text { text: share == null ? "—" : "${fixed(share * 100, 3)}% of debt"; style: small } }
+      Row { Text { text: "a day"; style: small; color: dim; weight: 1 }  Text { text: dayUsd == null ? "—" : "$${fixed(dayUsd, 2)}"; style: small; bold: true; color: upTint } }
+      Row { Text { text: "last settle"; style: small; color: dim; weight: 1 }  Text { text: quiet == null ? "—" : quiet == 0 ? "now" : "${fmtDuration(quiet)} ago"; style: small; color: lumpy ? warnTint : foreground } }
+      Row { Text { text: "clears in"; style: small; color: dim; weight: 1 }  Text { text: clears == null ? "—" : clears >= 365 ? "${fixed(clears / 365, 1)} years" : "${round(clears)} days"; style: small } }
+      Spacer { weight: 1 }
+      Text { text: data == null ? "no read yet" : paceTs > 0 ? "debt read ${fmtTime(num(data.ts, 0), "HH:mm")} · pace read ${fmtTime(paceTs, "HH:mm")}" : "debt read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: { refresh() } }
+    }
+  }
+}
