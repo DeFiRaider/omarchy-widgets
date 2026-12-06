@@ -1,0 +1,103 @@
+widget "ratio" {
+  meta {
+    owl: 13
+    description: "The loop's loan-to-value as one percent, green under 40, amber to 60 and red above, so the margin band is never a guess."
+    version: "1.0"
+    license: "MIT"
+    category: "finance"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/hush.json"
+
+  source now = clock every 30s
+  source h = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = h.ok ? h.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!h.ok || data == null || data.stale == true || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let ltv = data == null ? null : num(data.ltv_pct, null)
+  let band = ltv == null ? "—" : ltv < 40 ? "safe" : ltv <= 60 ? "warm" : "stretched"
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let badTint = "#f7768e"
+  let dim = alpha(foreground, 0.62)
+  let tint = ltv == null ? dim : ltv < 40 ? upTint : ltv <= 60 ? warnTint : badTint
+
+  on h {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "ltv"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else {
+      Text { text: ltv == null ? "—" : "${fixed(ltv, 2)}%"; style: title; bold: true; color: tint }
+      Text { text: narrow ? "ltv" : band; style: small; color: tint }
+      if !narrow && ltv != null {
+        Row {
+          height: 4
+          gap: 0
+          fill: width
+          padding: [0, 0, 0, 3]
+          Box { height: 4; weight: clamp(ltv, 2, 100); background: tint; radius: 2 * corners }
+          Box { height: 4; weight: max(2, 100 - clamp(ltv, 2, 100)); background: alpha(foreground, 0.26); radius: 2 * corners }
+        }
+      }
+    }
+  }
+
+  screen {
+    title: "ratio"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "hush.json from srv2084969.hstgr.cloud, every minute. Green under 40%, amber to 60%, red above."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "ltv"; style: small; color: dim; weight: 1 }  Text { text: ltv == null ? "—" : "${fixed(ltv, 2)}%"; style: small; bold: true; color: tint } }
+      Row { Text { text: "collateral"; style: small; color: dim; weight: 1 }  Text { text: data == null || data.collateral_eth == null ? "—" : "${fixed(num(data.collateral_eth, 0), 3)} ETH"; style: small } }
+      Row { Text { text: "debt"; style: small; color: dim; weight: 1 }  Text { text: data == null || data.debt_aleth == null ? "—" : "${fixed(num(data.debt_aleth, 0), 3)} aETH"; style: small } }
+      Spacer { weight: 1 }
+      Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
