@@ -1,0 +1,106 @@
+widget "provision-diff" {
+  meta {
+    owl: 13
+    description: "Hashes the status payload and compares it with a baseline you set, flagging drift when the box stops matching what was provisioned."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: ["curl", "jq"] }
+
+  // a plain state, not secret: a secret may only go into an http header, and this hashes through curl
+  state token = ""
+  state baseline = "" persist
+  state sum = "" persist
+  state sumTs = 0 persist
+
+  source now = clock every 30s
+  // curl -f fails on a 401 or a 5xx, so a failure leaves the output empty instead of hashing an error page
+  // the clock (ts, uptime) and the latency (ms) tick on their own, so they are dropped before
+  // hashing: what is left is the shape of the box, which only changes when someone changes it
+  source dig = cmd("curl -sf -m 3 -H X-Owl-Token:${sh(token)} https://srv2084969.hstgr.cloud/owl/status.json | jq -S 'del(.ts, .uptime) | .fleet |= map_values(del(.ms))' | sha256sum | cut -c1-16") every 1m timeout 5s status
+
+  let fresh = dig.ok && dig.out != null && trim(str(dig.out)) != ""
+  let shown = fresh ? trim(str(dig.out)) : sum
+  let drift = shown != "" && baseline != "" && shown != baseline
+  let age = sumTs > 0 ? max(0, (now ?? 0) - sumTs) : null
+  let stale = sum != "" && !fresh
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let badTint = "#f7768e"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  on dig {
+    if value.ok && value.out != null && trim(str(value.out)) != "" {
+      sum = trim(str(value.out))
+      sumTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "provision"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if baseline == "" {
+      Text { text: "no baseline"; style: body; color: warnTint }
+      Text { text: "tap to set one"; style: small; color: accent }
+      if shown != "" {
+        Text { text: shown; style: small; color: dim; maxLines: 1 }
+      }
+    } else {
+      Text { text: drift ? "drift" : "match"; style: title; bold: true; color: drift ? badTint : upTint }
+      Text { text: narrow ? (drift ? "drift" : "match") : shown == "" ? "—" : shown; style: small; color: dim; maxLines: 1 }
+    }
+  }
+
+  screen {
+    title: "provision-diff"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "status.json from srv2084969.hstgr.cloud, every minute. The first 16 hex of the payload's sha256, with `ts`, `uptime` and each host's `ms` dropped so a ticking clock is not drift; everything that describes the box's shape stays in."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "now"; style: small; color: dim; weight: 1 }  Text { text: shown == "" ? "—" : shown; style: small; color: drift ? badTint : foreground } }
+      Row { Text { text: "baseline"; style: small; color: dim; weight: 1 }  Text { text: baseline == "" ? "not set" : baseline; style: small; color: drift ? badTint : upTint } }
+      Row {
+        gap: 8
+        align: center
+        Text { text: "set the baseline to the current hash"; style: small; color: accent; onTap: { if shown != "" { baseline = shown } } }
+        Spacer { weight: 1 }
+        Text { text: "clear"; style: small; color: badTint; onTap: baseline = "" }
+      }
+      Spacer { weight: 1 }
+      Text { text: sumTs > 0 ? "last hash ${fmtTime(sumTs, "HH:mm")}" : "no hash yet"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
