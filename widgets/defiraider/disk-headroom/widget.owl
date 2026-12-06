@@ -1,0 +1,126 @@
+widget "disk-headroom" {
+  meta {
+    owl: 13
+    description: "How full the root and /var are as a percent each, amber from 80 and red from 90 so a filling disk is seen before it hits."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/status.json"
+
+  source now = clock every 30s
+  source st = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = st.ok ? st.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!st.ok || data == null || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let disk = data == null ? {} : data.disk
+  let mounts = ["/", "/var"]
+  let worst = len(keys(disk)) == 0 ? null : mounts.map(m => num(get(disk, m, null), null)).filter(v => v != null).sortBy(v => -v).first()
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let badTint = "#f7768e"
+  let dim = alpha(foreground, 0.62)
+
+  on st {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  component Fill(m) {
+    let v = num(get(disk, m, null), null)
+    let t = v == null ? dim : v >= 90 ? badTint : v >= 80 ? warnTint : upTint
+    Column {
+      gap: 3
+      fill: width
+      Row {
+        align: center
+        Text { text: m; style: small; weight: 1; color: dim }
+        Text { text: v == null ? "—" : "${round(v)}%"; style: small; bold: true; color: t }
+      }
+      Row {
+        height: 4
+        gap: 0
+        fill: width
+        Box { height: 4; weight: clamp(v ?? 0, 2, 100); background: t; radius: 2 * corners }
+        Box { height: 4; weight: max(2, 100 - clamp(v ?? 0, 2, 100)); background: alpha(foreground, 0.26); radius: 2 * corners }
+      }
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "disk"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if narrow {
+      Text { text: worst == null ? "—" : "${round(worst)}%"; style: title; bold: true; color: worst == null ? dim : worst >= 90 ? badTint : worst >= 80 ? warnTint : upTint }
+      Text { text: "full"; style: small; color: dim }
+    } else if len(keys(disk)) == 0 {
+      Text { text: data == null ? "…" : "not reported"; style: small; color: dim }
+    } else {
+      Column {
+        gap: 7
+        for m in mounts key m {
+          Fill { m: m }
+        }
+      }
+    }
+  }
+
+  screen {
+    title: "disk-headroom"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "status.json from srv2084969.hstgr.cloud, every minute. Amber from 80%, red from 90%."; style: small; color: dim }
+      Spacer { height: 6 }
+      for m in keys(disk) key m {
+        Row {
+          align: center
+          Text { text: m; style: small; weight: 1 }
+          Text { text: num(get(disk, m, null), null) == null ? "—" : "${round(num(get(disk, m, null), 0))}%"; style: small; bold: true }
+        }
+      }
+        Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
