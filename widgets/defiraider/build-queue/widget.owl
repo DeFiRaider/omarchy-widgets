@@ -1,0 +1,74 @@
+widget "build-queue" {
+  meta {
+    owl: 13
+    description: "Countdown to the two licence expiry dates held in the widget, amber inside 30 days and red inside a week."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  // the dates live here, in epoch seconds: tap through to change them
+  state lic1 = 1799992800 persist
+  state lic2 = 1809061200 persist
+
+  source now = clock every 1m
+
+  let left1 = lic1 - (now ?? 0)
+  let left2 = lic2 - (now ?? 0)
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let badTint = "#f7768e"
+  let dim = alpha(foreground, 0.62)
+  let tint = s => s == null ? dim : s <= 0 ? badTint : s < 7 * 86400 ? badTint : s < 30 * 86400 ? warnTint : upTint
+
+  component Line(label, left) {
+    let t = left == null ? dim : left <= 0 ? badTint : left < 7 * 86400 ? badTint : left < 30 * 86400 ? warnTint : upTint
+    Row {
+      align: center
+      gap: 6
+      Text { text: label; style: small; color: dim; weight: 1; maxLines: 1 }
+      Text { text: left == null ? "—" : left <= 0 ? "expired" : fmtDuration(left); style: small; bold: left != null && left < 30 * 86400; color: t; maxLines: 1 }
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Text { text: "licences"; style: label; color: dim }
+
+    Line { label: "launcher"; left: left1 }
+    Line { label: "store"; left: left2 }
+
+    if narrow {
+      Text { text: left1 == null ? "—" : left1 <= 0 ? "expired" : fmtDuration(left1); style: body; bold: true; color: left1 == null ? dim : left1 < 30 * 86400 ? badTint : foreground }
+    }
+  }
+
+  screen {
+    title: "build-queue"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "two licence dates, held in this widget"; style: label; color: dim }
+      Text { text: "they count down on the tile; change one by typing a date, as yyyy-mm-dd."; style: small; color: dim }
+      Spacer { height: 4 }
+      Row { Text { text: "launcher expiry"; style: small; color: dim; weight: 1 }  Text { text: fmtTime(lic1, "yyyy-MM-dd"); style: small } }
+      Input { placeholder: "launcher expiry, yyyy-mm-dd"; onSubmit: { let b = match(trim(value), "(\d{4})-(\d{2})-(\d{2})"); if b != null && len(b) == 3 { let y = num(b[0], 1970); let m = num(b[1], 1); let d = num(b[2], 1); lic1 = int((365 * y + floor(y / 4) - floor(y / 100) + floor(y / 400) + floor((153 * m + 2) / 5) + d - 719559) * 86400 + 21600) } } }
+      Row { Text { text: "store expiry"; style: small; color: dim; weight: 1 }  Text { text: fmtTime(lic2, "yyyy-MM-dd"); style: small } }
+      Input { placeholder: "store expiry, yyyy-mm-dd"; onSubmit: { let b = match(trim(value), "(\d{4})-(\d{2})-(\d{2})"); if b != null && len(b) == 3 { let y = num(b[0], 1970); let m = num(b[1], 1); let d = num(b[2], 1); lic2 = int((365 * y + floor(y / 4) - floor(y / 100) + floor(y / 400) + floor((153 * m + 2) / 5) + d - 719559) * 86400 + 21600) } } }
+      Spacer { weight: 1 }
+      Text { text: left1 <= 0 || left2 <= 0 ? "one has expired" : "next in ${left1 < left2 ? fmtDuration(left1) : fmtDuration(left2)}"; style: small; color: left1 <= 0 || left2 <= 0 ? badTint : dim }
+    }
+  }
+}
