@@ -1,0 +1,124 @@
+widget "loop-log" {
+  meta {
+    owl: 13
+    description: "The last three valuation marks the feed logged, newest first, with how long ago each was taken."
+    version: "1.0"
+    license: "MIT"
+    category: "finance"
+  }
+  size: 3x3
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/hush.json"
+
+  source now = clock every 30s
+  source h = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = h.ok ? h.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!h.ok || data == null || data.stale == true || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  // the feed's history, newest first, three of them
+  let hist = data == null ? [] : (data.history ?? [])
+  let last = reverse(hist).take(3)
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let badTint = "#f7768e"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  component Entry(e, prev, newest) {
+    let v = num(e.v, null)
+    let p = prev == null ? null : num(prev.v, null)
+    let moved = v != null && p != null && v != p
+    Column {
+      gap: 2
+      fill: width
+      Row {
+        gap: 6
+        align: center
+        Text { text: v == null ? "—" : "$${fixed(v, 2)}"; style: body; bold: newest; color: newest ? foreground : dim }
+        Text { text: !moved ? "→" : v > p ? "↑" : "↓"; style: small; color: !moved ? dim : v > p ? upTint : badTint }
+        Spacer { weight: 1 }
+        if newest && !narrow {
+          Text { text: "newest"; style: small; color: dim }
+        }
+      }
+      Text { text: e.t == null ? "—" : fmtDuration(max(0, (now ?? 0) - num(e.t, 0))) + " ago"; style: small; color: dim }
+    }
+  }
+
+  on h {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    Row {
+      gap: 4
+      align: center
+      Text { text: "loop log"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if len(last) == 0 {
+      Text { text: "no history in the feed"; style: small; color: dim }
+    } else {
+      Column {
+        gap: 10
+        weight: 1
+        for e, i in last key e.t {
+          Entry { e: e; prev: i + 1 < len(last) ? last[i + 1] : null; newest: i == 0 }
+        }
+      }
+    }
+
+    if token != "" && len(last) > 0 {
+      Text { text: "${len(hist)} marks kept"; style: small; color: dim }
+    }
+  }
+
+  screen {
+    title: "loop-log"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "hush.json from srv2084969.hstgr.cloud, every minute. The last three entries of the feed's history, newest first."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "marks"; style: small; color: dim; weight: 1 }  Text { text: "${len(hist)}"; style: small } }
+      Row { Text { text: "oldest"; style: small; color: dim; weight: 1 }  Text { text: len(hist) == 0 ? "—" : fmtTime(num(hist[0].t, 0), "d MMM HH:mm"); style: small } }
+      Row { Text { text: "newest"; style: small; color: dim; weight: 1 }  Text { text: len(hist) == 0 ? "—" : fmtTime(num(hist[len(hist) - 1].t, 0), "d MMM HH:mm"); style: small } }
+      Spacer { weight: 1 }
+      Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
