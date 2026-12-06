@@ -1,0 +1,102 @@
+widget "gateway-state" {
+  meta {
+    owl: 13
+    description: "The gateway's state in one word, red the moment it is not active, with how long the box has been up in days."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/status.json"
+
+  source now = clock every 30s
+  source st = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = st.ok ? st.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!st.ok || data == null || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let gw = data == null ? null : data.gateway
+  let live = gw != null && lower(str(gw)) == "active"
+  let upSec = data == null ? null : num(data.uptime, null)
+  let upDays = upSec == null ? null : floor(upSec / 86400)
+  let narrow = (tileWidth ?? 999) < 150
+
+  let upTint = "#5fd38d"
+  let badTint = "#f7768e"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  on st {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "gateway"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if gw == null {
+      Text { text: data == null ? "…" : "—"; style: title; color: dim }
+    } else {
+      Text { text: narrow ? (live ? "up" : "down") : gw; style: body; bold: true; fontSize: narrow ? 22 : 15; color: live ? upTint : badTint; maxLines: 2 }
+      if !live {
+        Text { text: "not active"; style: small; color: badTint }
+      }
+    }
+
+
+    if data != null {
+      Text { text: upDays == null ? "up —" : "up ${upDays}d"; style: small; color: dim }
+    }
+  }
+
+  screen {
+    title: "gateway-state"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "status.json from srv2084969.hstgr.cloud, every minute. A failed fetch keeps the last state on the tile with its age."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "state"; style: small; color: dim; weight: 1 }  Text { text: gw ?? "—"; style: small; color: live ? upTint : badTint } }
+      Row { Text { text: "uptime"; style: small; color: dim; weight: 1 }  Text { text: upSec == null ? "—" : fmtDuration(upSec); style: small } }
+      Row { Text { text: "platform"; style: small; color: dim; weight: 1 }  Text { text: data == null || data.platform == null ? "—" : "${data.platform}"; style: small; maxLines: 1 } }
+        Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
