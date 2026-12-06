@@ -1,0 +1,92 @@
+widget "platform" {
+  meta {
+    owl: 13
+    description: "The kernel the box runs and how long it has been up, in small type for a corner of the page."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x2
+  minSize: 2x1
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/status.json"
+
+  source now = clock every 30s
+  source st = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = st.ok ? st.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!st.ok || data == null || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let kernel = data == null || data.platform == null ? null : str(data.platform)
+  let upSec = data == null ? null : num(data.uptime, null)
+  let narrow = (tileWidth ?? 999) < 150
+
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  on st {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 5
+    fill: true
+    justify: center
+    Row {
+      gap: 4
+      align: center
+      Text { text: "platform"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: small; color: warnTint }
+    } else if narrow {
+      Text { text: upSec == null ? "—" : fmtDuration(upSec); style: body; bold: true }
+      Text { text: "uptime"; style: small; color: dim }
+    } else {
+      Text { text: kernel == null ? "—" : kernel; style: small; color: foreground; maxLines: 2 }
+      Text { text: upSec == null ? "up —" : "up ${fmtDuration(upSec)}"; style: small; color: dim }
+      Text { text: data == null ? "" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim }
+    }
+  }
+
+  screen {
+    title: "platform"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: accent; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "status.json from srv2084969.hstgr.cloud, every minute. Kernel and uptime only."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "kernel"; style: small; color: dim; weight: 1 }  Text { text: kernel ?? "—"; style: small; maxLines: 2 } }
+      Row { Text { text: "uptime"; style: small; color: dim; weight: 1 }  Text { text: upSec == null ? "—" : fmtDuration(upSec); style: small } }
+        Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
