@@ -1,0 +1,114 @@
+widget "agent-launcher" {
+  meta {
+    owl: 13
+    description: "A text field and a send button on home: hands what you type straight to the launcher's agent prompt."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+  size: 3x2
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state draft = "" persist
+  state sentAt = 0 persist
+  state hasPrompt = true
+
+  source now = clock every 1m
+  // the prompt subcommand arrived after launcher 1.17; ask the launcher what it has instead of assuming
+  source ver = cmd("omalauncher version") json every 10m timeout 3s
+
+  let narrow = (tileWidth ?? 999) < 150
+  let upTint = "#5fd38d"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+
+  on ver {
+    if value.ok && value.out != null {
+      hasPrompt = contains(str(value.out.commands ?? ""), "\"prompt\"")
+    }
+  }
+
+
+  Column {
+    gap: 6
+    fill: true
+    justify: center
+    if !narrow {
+      Row {
+        gap: 4
+        align: center
+        Text { text: "agent"; style: label; color: dim; weight: 1 }
+        if sentAt > 0 {
+          Text { text: "sent ${fmtTime(sentAt, "HH:mm")}"; style: small; color: upTint }
+        }
+      }
+    }
+
+    Row {
+      gap: 6
+      align: center
+      Input {
+        placeholder: "ask the agent"
+        text: draft
+        weight: 1
+        onChange: draft = value
+        onSubmit: {
+          let t = trim(value)
+          if t != "" {
+            if hasPrompt {
+              run("omalauncher prompt ${sh(t)}")
+            } else {
+              run("omalauncher notify \"prompt\" ${sh(t)}")
+            }
+            draft = ""
+            sentAt = now ?? 0
+          }
+        }
+      }
+      Text {
+        text: narrow ? "→" : "send"
+        style: small
+        bold: true
+        color: background
+        background: accent
+        padding: [10, 6]
+        radius: 4 * corners
+        onTap: {
+          let t = trim(draft)
+          if t != "" {
+            if hasPrompt {
+              run("omalauncher prompt ${sh(t)}")
+            } else {
+              run("omalauncher notify \"prompt\" ${sh(t)}")
+            }
+            draft = ""
+            sentAt = now ?? 0
+          }
+        }
+      }
+    }
+
+    if !hasPrompt && !narrow {
+      Text { text: "this launcher has no prompt command yet: the text goes to a notification"; style: small; color: warnTint; maxLines: 2 }
+    }
+  }
+
+  screen {
+    title: "agent-launcher"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "what it does"; style: label; color: dim }
+      Text { text: hasPrompt ? "Sends what you type to the launcher's own prompt bar, where the default agent picks it up, so the tile never opens a screen." : "This launcher (1.17) has no prompt command, so a send posts the text as a notification on the phone and opens the agents screen instead."; style: small; color: hasPrompt ? dim : warnTint }
+      Spacer { height: 6 }
+      Row { Text { text: "command"; style: small; color: dim; weight: 1 }  Text { text: hasPrompt ? "omalauncher prompt" : "omalauncher notify"; style: small } }
+      Row { Text { text: "last send"; style: small; color: dim; weight: 1 }  Text { text: sentAt == 0 ? "—" : fmtTime(sentAt, "HH:mm"); style: small } }
+      Spacer { weight: 1 }
+      Text { text: "the text stays in the field until it is sent, and across a restart until then"; style: small; color: dim }
+    }
+  }
+}
