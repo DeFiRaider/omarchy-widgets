@@ -1,0 +1,124 @@
+widget "eth-mark" {
+  meta {
+    owl: 13
+    description: "The ETH mark and its move over the last day, with a sparkline of the marks this widget has seen."
+    version: "1.0"
+    license: "MIT"
+    category: "finance"
+  }
+  size: 3x3
+  minSize: 2x2
+  padding: 10
+
+  requires { pacman: [] }
+
+  state token = "" secret
+  state hold = null persist
+  state holdTs = 0 persist
+  // [{t, p}] of the marks this widget has seen, kept so the line survives a restart
+  state seen = [] persist
+
+  let url = "https://srv2084969.hstgr.cloud/owl/hush.json"
+
+  source now = clock every 30s
+  source h = http(url, {"X-Owl-Token": token}) json every 1m timeout 3s status
+
+  let data = h.ok ? h.out : hold
+  let age = holdTs > 0 ? max(0, (now ?? 0) - holdTs) : null
+  let stale = hold != null && (!h.ok || data == null || data.stale == true || (data.ts != null && (now ?? 0) - num(data.ts, 0) > 300))
+
+  let price = data == null ? null : num(data.eth_price, null)
+  // the feed's history is valuation over collateral, which is the mark itself: it gives the day back
+  // without waiting a day, while the persisted samples below draw the finer line
+  let implied = data == null || data.ts == null ? [] : (data.history ?? []).map(x => num(x.e, 0) > 0 ? num(x.v, 0) / num(x.e, 0) : null).filter(v => v != null)
+  let dayBack = data == null || data.ts == null ? [] : (data.history ?? []).filter(x => num(x.t, 0) <= num(data.ts, 0) - 86400 && num(x.e, 0) > 0)
+  let ref = len(dayBack) == 0 ? null : num(dayBack[len(dayBack) - 1].v, 0) / num(dayBack[len(dayBack) - 1].e, 0)
+  let move = price == null || ref == null || ref == 0 ? null : (price - ref) / ref * 100
+  let flat = move != null && abs(move) < 0.05
+  let narrow = (tileWidth ?? 999) < 150
+
+  let recent = data == null || data.ts == null ? implied : (data.history ?? []).filter(x => num(x.t, 0) >= num(data.ts, 0) - 86400 && num(x.e, 0) > 0).map(x => num(x.v, 0) / num(x.e, 0)).filter(v => v != null)
+  let mine = seen.map(x => num(x.p, null)).filter(v => v != null)
+  let vals = len(mine) > 12 ? mine : recent
+  let lo = len(vals) < 2 ? null : first(vals.sortBy(v => v))
+  let hi = len(vals) < 2 ? null : first(vals.sortBy(v => -v))
+
+  let upTint = "#5fd38d"
+  let badTint = "#f7768e"
+  let warnTint = "#e0af68"
+  let dim = alpha(foreground, 0.62)
+  let tint = move == null || flat ? dim : move > 0 ? upTint : badTint
+
+  on h {
+    if value.ok && value.out != null {
+      hold = value.out
+      holdTs = now ?? 0
+      let p = num(value.out.eth_price, null)
+      if p != null {
+        seen = (seen + [{t: now ?? 0, p: p}]).take(1500)
+      }
+    }
+  }
+
+  onTap: screen()
+
+  Column {
+    gap: 5
+    fill: true
+    Row {
+      gap: 4
+      align: center
+      Text { text: "eth"; style: label; color: dim; weight: 1 }
+      if stale {
+        Text { text: age == null ? "stale" : "stale ${fmtDuration(age)}"; style: small; color: warnTint }
+      }
+    }
+
+    if token == "" {
+      Text { text: "paste token"; style: body; color: warnTint }
+    } else if narrow {
+      Text { text: price == null ? "—" : "$${fixed(price, 0)}"; style: title; bold: true }
+      Text { text: move == null ? "24h —" : flat ? "24h 0.0%" : "24h ${move > 0 ? "+" : ""}${fixed(move, 1)}%"; style: small; color: tint }
+    } else {
+      Row {
+        gap: 8
+        align: bottom
+        Text { text: price == null ? "—" : "$${fixed(price, 2)}"; style: title; bold: true }
+        Text { text: move == null ? "24h —" : flat ? "24h 0.0%" : "24h ${move > 0 ? "+" : ""}${fixed(move, 1)}%"; style: small; bold: true; color: tint }
+      }
+      Text { text: move == null ? "no mark a day back yet" : flat ? "flat on the day" : move > 0 ? "up on the day" : "down on the day"; style: small; color: dim }
+      if lo != null && hi != null && hi > lo {
+        Sparkline { values: vals; min: lo - (hi - lo) * 0.15; max: hi + (hi - lo) * 0.15; color: tint; area: true; fill: width; weight: 1 }
+      } else {
+        Spacer { weight: 1 }
+      }
+      Text { text: data == null ? "" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim }
+    }
+  }
+
+  screen {
+    title: "eth-mark"
+    Column {
+      padding: 12
+      gap: 10
+      fill: true
+      Text { text: "feed token"; style: label; color: dim }
+      if token == "" {
+        Input { placeholder: "paste the X-Owl-Token"; password: true; onSubmit: token = trim(value) }
+      } else {
+        Row {
+          align: center
+          Text { text: "token saved"; style: small; color: upTint; weight: 1 }
+          Text { text: "replace"; style: small; color: accent; onTap: token = "" }
+        }
+      }
+      Text { text: "hush.json from srv2084969.hstgr.cloud, every minute. The move and the line are read off the feed's own history (valuation over collateral); once the widget has a dozen marks of its own, those draw the line instead."; style: small; color: dim }
+      Spacer { height: 6 }
+      Row { Text { text: "mark"; style: small; color: dim; weight: 1 }  Text { text: price == null ? "—" : "$${fixed(price, 2)}"; style: small; bold: true } }
+      Row { Text { text: "24h"; style: small; color: dim; weight: 1 }  Text { text: move == null ? "—" : "${move > 0 ? "+" : ""}${fixed(move, 2)}%"; style: small; color: tint } }
+      Row { Text { text: "line from"; style: small; color: dim; weight: 1 }  Text { text: len(mine) > 12 ? "${len(mine)} own marks" : "feed history"; style: small } }
+      Spacer { weight: 1 }
+      Text { text: data == null ? "no read yet" : "read ${fmtTime(num(data.ts, 0), "HH:mm")}"; style: small; color: dim; onTap: refresh() }
+    }
+  }
+}
